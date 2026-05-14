@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { extractDeadlineFromText } from "./deadline";
+import { extractDeadlineFromTextNormalized } from "./deadline";
 import "./App.css";
 
 type Memo = {
@@ -31,6 +31,11 @@ function getSpeechCtor(): SpeechRecognitionCtor | null {
     webkitSpeechRecognition?: SpeechRecognitionCtor;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+/** Tauri ウィンドウでは Web Speech API が実質使えないので、ブラウザのみ有効化する。 */
+function useBrowserSpeechInsteadOfVosk(): boolean {
+  return !("__TAURI_INTERNALS__" in window);
 }
 
 function writeAscii(view: DataView, offset: number, s: string): void {
@@ -154,6 +159,9 @@ export default function App() {
   useEffect(() => {
     void refreshDataInfo();
     void refreshMemos();
+    void invoke("prefetch_vosk_model").catch(() => {
+      /* 初回はネット不要・失敗しても録音時に再試行 */
+    });
     void (async () => {
       try {
         await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -278,10 +286,32 @@ export default function App() {
     const wavBuf = encodeWavPcmMono16(samples, sampleRate);
     const audioBase64 = arrayBufferToBase64(wavBuf);
 
-    const raw = transcriptPartsRef.current.join(" ").trim();
+    const webRaw = transcriptPartsRef.current.join(" ").trim();
     transcriptPartsRef.current = [];
-    const text = raw;
-    const guessed = extractDeadlineFromText(raw || text);
+
+    setBanner(
+      "音声をテキスト化しています…（初回のみ日本語モデルの取得に時間がかかることがあります）",
+    );
+    let voskRaw = "";
+    let backendErr: string | null = null;
+    try {
+      voskRaw = await invoke<string>("transcribe_audio_wav_base64", {
+        audioBase64,
+      });
+    } catch (e) {
+      backendErr = String(e);
+      console.warn(backendErr);
+    }
+
+    const raw = (voskRaw.trim() || webRaw.trim()).trim();
+    const { deadline: guessed, bodyText } = extractDeadlineFromTextNormalized(raw);
+    const text = bodyText;
+
+    if (!raw && backendErr && !webRaw) {
+      setBanner(`オフライン認識に失敗しました。ネット接続を確認して再試行してください。${backendErr}`);
+    } else {
+      setBanner(null);
+    }
 
     try {
       await invoke("save_new_memo", {
@@ -387,7 +417,7 @@ export default function App() {
       return;
     }
 
-    const Speech = getSpeechCtor();
+    const Speech = useBrowserSpeechInsteadOfVosk() ? getSpeechCtor() : null;
     if (Speech) {
       const recognition = new Speech();
       recognition.lang = "ja-JP";
@@ -455,7 +485,16 @@ export default function App() {
         <h1>かしこメモ</h1>
         <span className="pill">
           音声は標準の <strong>WAV</strong>
-          で保存・アプリ内の再生ボタンでそのまま聞けます（別ソフト不要）。
+          で保存しアプリ内から再生できます。文字起こしは録音終了後に<strong>オフライン</strong>で行います（
+          <a
+            href="https://alphacephei.com/vosk/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Vosk
+          </a>{" "}
+          日本語 small）。          初回のみインターネットから言語モデル（約 40MB）を自動取得し、
+          キャッシュは OS のアプリデータ直下の <code>kashiko-memo/vosk/</code> に置かれます。
           手順：
           <strong>録音を開始</strong> → 話す →
           <strong>録音を終了して保存</strong>

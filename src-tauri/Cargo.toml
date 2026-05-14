@@ -16,6 +16,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+ureq = { version = "2.9", default-features = false, features = ["tls", "native-certs"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
@@ -29,5 +31,9 @@ dirs = "5"
 base64 = "0.22"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+hound = "3.5"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 tauri-plugin-global-shortcut = "2"
+vosk = { version = "0.3.1", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 

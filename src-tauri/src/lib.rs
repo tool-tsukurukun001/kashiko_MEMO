@@ -1,5 +1,8 @@
 mod storage;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod vosk_stt;
+
 use base64::{engine::general_purpose::STANDARD as B64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -75,6 +78,32 @@ fn list_memos(include_trash: Option<bool>) -> Result<Vec<Memo>, String> {
         .into_iter()
         .filter(|m| include_trash || m.deleted_at.is_none())
         .collect())
+}
+
+/// 録音 WAV（base64）からオフライン音声認識。**WebView2 ではブラウザの音声認識が空になりがち**なので、Rust+Vosk で処理します。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+fn transcribe_audio_wav_base64(audio_base64: String) -> Result<String, String> {
+    vosk_stt::transcribe_wav_base64(&audio_base64)
+}
+
+/// アプリ起動時などに呼ぶと、初録音での固まりを減らせます。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+fn prefetch_vosk_model() -> Result<(), String> {
+    vosk_stt::prefetch_model()
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+fn transcribe_audio_wav_base64(_audio_base64: String) -> Result<String, String> {
+    Err("このプラットフォームでは音声自動入力は未対応です。".to_string())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+fn prefetch_vosk_model() -> Result<(), String> {
+    Ok(())
 }
 
 fn sanitize_audio_ext(raw: Option<String>) -> String {
@@ -341,6 +370,8 @@ pub fn run() {
             get_data_dir_info,
             set_custom_data_directory,
             list_memos,
+            transcribe_audio_wav_base64,
+            prefetch_vosk_model,
             save_new_memo,
             update_memo,
             move_to_trash,

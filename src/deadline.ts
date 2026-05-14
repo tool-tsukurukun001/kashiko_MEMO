@@ -57,7 +57,11 @@ const MONTH_ALT = (
   .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   .join("|");
 
-const KANJI_DATE_RE = new RegExp(`(${MONTH_ALT})(${DAY_ALT})日`, "g");
+/** 認識結果で「八月 二十四日」のように区切られることがあるので \s* を挟む。\u3000 は prepare で半角へ寄せる。 */
+const KANJI_DATE_RE_STRICT = new RegExp(
+  `(${MONTH_ALT})\\s*(${DAY_ALT})\\s*(?:日|にち)`,
+  "u"
+);
 
 const MONTH_LABEL_TO_NUM: Record<string, number> = {
   一月: 1,
@@ -81,6 +85,15 @@ for (let d = 1; d <= 31; d++) {
 
 function nfkcTrim(s: string): string {
   return s.normalize("NFKC").trim();
+}
+
+/** 認識テキストに紛れやすい不可視文字を除き、日付抽出の入力を安定させる */
+function prepareForDeadlineParse(fullText: string): string {
+  return nfkcTrim(
+    fullText
+      .replace(/[\u200b-\u200d\u2060\ufeff]/g, "")
+      .replace(/\u3000/g, " ")
+  );
 }
 
 type Hit = {
@@ -134,7 +147,7 @@ function tryConcreteDatePatterns(t: string): Hit | null {
     return { iso: out, snippet: slashMd[0] };
   }
 
-  const jpNum = t.match(/(\d{1,2})月(\d{1,2})日/);
+  const jpNum = t.match(/(\d{1,2})\s*月\s*(\d{1,2})(?:日|にち)?/);
   if (jpNum) {
     const y = new Date().getFullYear();
     const mo = parseInt(jpNum[1], 10);
@@ -171,7 +184,10 @@ function tryRelativeDayPhrase(t: string): Hit | null {
 }
 
 function tryMixedDigitMonthKanjiDay(t: string): Hit | null {
-  const re = new RegExp(`(\\d{1,2})月(${DAY_ALT})日`);
+  const re = new RegExp(
+    `(\\d{1,2})\\s*月\\s*(${DAY_ALT})\\s*(?:日|にち)`,
+    "u"
+  );
   const m = re.exec(t);
   if (!m) return null;
   const y = new Date().getFullYear();
@@ -184,8 +200,7 @@ function tryMixedDigitMonthKanjiDay(t: string): Hit | null {
 }
 
 function tryKanjiDate(t: string): Hit | null {
-  KANJI_DATE_RE.lastIndex = 0;
-  const m = KANJI_DATE_RE.exec(t);
+  const m = KANJI_DATE_RE_STRICT.exec(t);
   if (!m) return null;
   const moStr = m[1]!;
   const dayStr = m[2]!;
@@ -206,6 +221,19 @@ function squashSpaces(s: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+/** `<input type="date" value="">` は `yyyy-MM-dd` か無効化。桁欠けなどを許容して正規化する。 */
+export function toHtmlDateValue(raw: string | null | undefined): string {
+  if (raw == null) return "";
+  const s = nfkcTrim(raw);
+  if (!s) return "";
+  const m = s.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/);
+  if (!m) return "";
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  return isoFromYm(y, mo, d) ?? "";
+}
+
 /**
  * 本文から期限（YYYY-MM-DD）を1つ取り、その部分をメモ本文から外す。
  * 音声認識で「八月二十四日」のように読まれた場合も、期限列だけに落とす。
@@ -215,7 +243,7 @@ export function extractDeadlineFromTextNormalized(fullText: string): {
   /** 画面上のメイン本文・プレビュー用（余分な空白は畳んだもの） */
   bodyText: string;
 } {
-  const t = nfkcTrim(fullText);
+  const t = prepareForDeadlineParse(fullText);
   if (!t) return { deadline: null, bodyText: "" };
 
   let hit =
@@ -242,7 +270,7 @@ export function extractDeadlineFromTextNormalized(fullText: string): {
 
 /** 単に期限だけ取りたいとき（後方互換・テスト用途）。 */
 export function extractDeadlineFromText(text: string): string | null {
-  const n = nfkcTrim(text);
+  const n = prepareForDeadlineParse(text);
   const h =
     tryConcreteDatePatterns(n) ??
     tryMixedDigitMonthKanjiDay(n) ??

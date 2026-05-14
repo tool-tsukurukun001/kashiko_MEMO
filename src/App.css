@@ -305,6 +305,10 @@ body {
   font-weight: 650;
 }
 
+.memo-stick-md--nodue {
+  opacity: 0.43;
+}
+
 .memo-stick-iwsp {
   flex-shrink: 0;
 }

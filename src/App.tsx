@@ -2,7 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { extractDeadlineFromTextNormalized } from "./deadline";
+import {
+  extractDeadlineFromTextNormalized,
+  toHtmlDateValue,
+} from "./deadline";
 import "./App.css";
 
 type Memo = {
@@ -713,10 +716,25 @@ function compactMonthDayFromIso(iso: string): string {
   return `${dt.getMonth() + 1}/${dt.getDate()}`;
 }
 
-/** 付箓1行用。期限があればその日、なければ最終更新の月日 */
-function stickDateMd(memo: Memo): string {
-  if (memo.deadline) return compactMonthDayFromYmd(memo.deadline);
-  return compactMonthDayFromIso(memo.updatedAt);
+/** 折りたたみ左の見出し。「期限なし」のとき録音日 (= updatedAt が今日になりがち) を出さない。 */
+function stickCollapsedStamp(memo: Memo): {
+  stamp: string;
+  mutedStamp: boolean;
+  stampHover?: string;
+} {
+  if (memo.deadline?.trim()) {
+    const d = memo.deadline!.trim();
+    return {
+      stamp: compactMonthDayFromYmd(d),
+      mutedStamp: false,
+    };
+  }
+
+  return {
+    stamp: "\u2014",
+    mutedStamp: true,
+    stampHover: `期限まだ無し／更新した日は ${compactMonthDayFromIso(memo.updatedAt)}`,
+  };
 }
 
 function MemoCard({
@@ -772,7 +790,10 @@ function MemoCard({
   }, [expanded, memo.id, memo.audioFile, loadMemoPlaybackUrl]);
 
   const preview = stickyPreviewLine(memo.text);
-  const dateMd = stickDateMd(memo);
+  const st = stickCollapsedStamp(memo);
+  const ariaDate = memo.deadline?.trim()
+    ? `期限 ${st.stamp}`
+    : "期限なし";
 
   if (!expanded) {
     return (
@@ -781,7 +802,8 @@ function MemoCard({
           type="button"
           className="memo-stick-hit"
           aria-expanded={false}
-          aria-label={`開く ${dateMd}\u3000${preview}`}
+          aria-label={`開く ${ariaDate}\u3000${preview}`}
+          title={st.stampHover}
           onClick={() => setExpanded(true)}
         >
           <span
@@ -792,7 +814,15 @@ function MemoCard({
           />
           <span className="memo-stick-compact memo-stick-compact--single">
             <span className="memo-stick-single-line">
-              <span className="memo-stick-md">{dateMd}</span>
+              <span
+                className={
+                  st.mutedStamp
+                    ? "memo-stick-md memo-stick-md--nodue"
+                    : "memo-stick-md"
+                }
+              >
+                {st.stamp}
+              </span>
               <span className="memo-stick-iwsp" aria-hidden>
                 &#x3000;
               </span>
@@ -834,9 +864,10 @@ function MemoCard({
         <label className="field-label">
           期限
           <input
+            key={`${memo.id}-dl:${memo.deadline ?? ""}`}
             type="date"
             className="deadline-input"
-            value={memo.deadline ?? ""}
+            value={toHtmlDateValue(memo.deadline)}
             onChange={(e) => {
               const v = e.target.value;
               if (!v) void patchMemo(memo.id, { clearDeadline: true });
@@ -853,7 +884,9 @@ function MemoCard({
             期限を外して右へ
           </button>
         ) : (
-          <span className="path-hint">日付を付けると左列へ移動します</span>
+          <span className="path-hint">
+            日付入力で期限付与（未入力ではピッカー側がほぼ必ず当日を強調します）
+          </span>
         )}
         <button
           type="button"
